@@ -79,6 +79,24 @@ jobs:
       - name: Build (renderer + main bundle)
         run: pnpm run build
 
+      - name: Ensure homepage in desktop package.json (for Linux .deb)
+        if: matrix.platform == 'linux'
+        shell: bash
+        env:
+          FALLBACK_HOMEPAGE: https://github.com/${{ github.repository }}
+        run: |
+          node --input-type=commonjs -e '
+            const fs = require("fs");
+            const p = "apps/desktop/package.json";
+            if (!fs.existsSync(p)) process.exit(0);
+            const pkg = JSON.parse(fs.readFileSync(p, "utf8"));
+            if (!pkg.homepage) {
+              pkg.homepage = process.env.FALLBACK_HOMEPAGE;
+              fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + "\n");
+              console.log("Injected fallback homepage:", pkg.homepage);
+            }
+          '
+
       - name: Make (electron-builder package)
         env:
           NODE_OPTIONS: --max_old_space_size=8192
