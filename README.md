@@ -1,6 +1,6 @@
 # Lucky Dog Releases
 
-Official pre-built desktop releases for **Lucky Dog**.
+Official pre-built macOS releases for **Lucky Dog**.
 
 ## Download
 
@@ -10,8 +10,6 @@ Download the latest version from the [Releases](https://github.com/Debbl/lucky-d
 | :--- | :--- | :--- |
 | macOS | Apple Silicon (`arm64`) | `lucky-dog-{version}-mac-arm64.dmg` |
 | macOS | Intel (`x64`) | `lucky-dog-{version}-mac-x64.dmg` |
-| Windows | `x64` | `lucky-dog-{version}-win-x64.exe` |
-| Linux | `x64` | `lucky-dog-{version}-linux-x64.deb` / `.AppImage` |
 
 ## Feedback
 
