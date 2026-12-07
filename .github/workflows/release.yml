@@ -111,8 +111,166 @@ jobs:
             dist/release-notes.md
           if-no-files-found: error
 
+  # Linux (GTK 4): the app directory as a .tar.gz. GTK 4.14+ and clang to
+  # build; WebKitGTK 6 for the runtime's web views.
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ vars.SOURCE_REPO }}
+          token: ${{ secrets.SOURCE_REPO_TOKEN }}
+          ref: ${{ inputs.ref }}
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev clang xvfb imagemagick
+
+      - name: Install NSH CLI
+        shell: bash
+        run: |
+          NSH_VERSION="$(python3 -c '
+          import pathlib, re
+          text = pathlib.Path("apps/desktop/Cargo.toml").read_text(encoding="utf-8")
+          m = re.search(r"nsh-(?:core|base)\s*=\s*(?:\{[^}]*version\s*=\s*)?\"=?([0-9]+\.[0-9]+\.[0-9]+[^\"]*)\"", text)
+          print(f"v{m.group(1)}" if m else "latest")
+          ')"
+          echo "Installing NSH CLI (${NSH_VERSION})..."
+          curl -fsSL https://nsh.dev/install.sh | NSH_VERSION="$NSH_VERSION" sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"; echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+
+      - name: Package Linux app
+        working-directory: apps/desktop
+        run: nsh package --target linux --name "Lucky Dog"
+
+      # Starts the packaged app on a virtual screen (a new, empty profile) and
+      # keeps a screenshot and its output: it must still run after 40 s.
+      - name: Smoke test
+        working-directory: apps/desktop/.nsh/out
+        run: |
+          exe="$(find . -type f -perm -u+x -exec sh -c 'file -b "$1" | grep -q "ELF.*executable"' _ {} \; -print | head -1)"
+          echo "runner: $exe"
+          xvfb-run -a -s "-screen 0 1440x900x24" bash -c '
+            "$0" > smoke.log 2>&1 & pid=$!
+            sleep 40
+            import -window root smoke.png
+            if kill -0 "$pid"; then echo "still running"; kill "$pid"; else echo "exited"; exit 1; fi
+          ' "$exe"
+
+      - name: Upload smoke test
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-linux-x64
+          path: |
+            apps/desktop/.nsh/out/smoke.png
+            apps/desktop/.nsh/out/smoke.log
+
+      - name: Stage release artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' apps/desktop/nsh.json)"
+          mkdir -p dist
+          cp "apps/desktop/.nsh/out/Lucky Dog.tar.gz" "dist/lucky-dog-${VERSION}-linux-x64.tar.gz"
+          ls -la dist/
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-linux-x64
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  # Windows: the app directory with Lucky Dog.exe as a .zip, and nsh's
+  # installer. The runner image carries Visual Studio's C++ tools and LLVM.
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ vars.SOURCE_REPO }}
+          token: ${{ secrets.SOURCE_REPO_TOKEN }}
+          ref: ${{ inputs.ref }}
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Install NSH CLI
+        shell: bash
+        run: |
+          NSH_VERSION="$(python -c '
+          import pathlib, re
+          text = pathlib.Path("apps/desktop/Cargo.toml").read_text(encoding="utf-8")
+          m = re.search(r"nsh-(?:core|base)\s*=\s*(?:\{[^}]*version\s*=\s*)?\"=?([0-9]+\.[0-9]+\.[0-9]+[^\"]*)\"", text)
+          print(f"v{m.group(1)}" if m else "latest")
+          ')"
+          echo "Installing NSH CLI (${NSH_VERSION})..."
+          NSH_VERSION="$NSH_VERSION" pwsh -NoProfile -Command "irm https://nsh.dev/install.ps1 | iex"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"; echo "$LOCALAPPDATA\\nsh\\bin" >> "$GITHUB_PATH"
+
+      - name: Package Windows app
+        working-directory: apps/desktop
+        run: nsh package --target windows --name "Lucky Dog"
+
+      # Starts the packaged app (a new, empty profile), not the installer
+      # beside it, and keeps a screenshot: it must still run after 40 s.
+      - name: Smoke test
+        shell: pwsh
+        working-directory: apps/desktop/.nsh/out
+        run: |
+          $exe = Get-Item 'Lucky Dog\Lucky Dog.exe'
+          $app = Start-Process -FilePath $exe.FullName -WorkingDirectory $exe.DirectoryName -PassThru
+          Start-Sleep -Seconds 40
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bitmap = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+          [System.Drawing.Graphics]::FromImage($bitmap).CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+          $bitmap.Save((Join-Path $PWD 'smoke.png'))
+          if ($app.HasExited) { "exited with $($app.ExitCode)"; exit 1 }
+          "still running"
+          Stop-Process -Id $app.Id
+
+      - name: Upload smoke test
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-windows-x64
+          path: apps/desktop/.nsh/out/smoke.png
+
+      - name: Stage release artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(python -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' apps/desktop/nsh.json)"
+          mkdir -p dist
+          cp "apps/desktop/.nsh/out/Lucky Dog.zip" "dist/lucky-dog-${VERSION}-windows-x64.zip"
+          cp "apps/desktop/.nsh/out/Lucky Dog-setup.exe" "dist/lucky-dog-${VERSION}-windows-x64-setup.exe"
+          ls -la dist/
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-windows-x64
+          path: |
+            dist/*.zip
+            dist/*.exe
+          if-no-files-found: error
+
   release:
-    needs: build
+    needs: [build, linux, windows]
     if: ${{ inputs.release_tag != '' }}
     runs-on: ubuntu-latest
     permissions:
@@ -195,6 +353,11 @@ jobs:
               "files": files,
           }
 
+          # Linux and Windows ship as files only; the in-app updater is the Mac's.
+          for name in ("build-linux-x64", "build-windows-x64"):
+              for path in sorted((src_root / name).glob("*")):
+                  shutil.copy2(path, release_dir / path.name)
+
           manifest_path = release_dir / "latest-mac.json"
           manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
           notes_out = release_dir / "release-notes.md"
@@ -218,4 +381,6 @@ jobs:
           files: |
             release/*.dmg
             release/*.zip
+            release/*.tar.gz
+            release/*.exe
             release/latest-mac.json
