@@ -72,7 +72,8 @@ jobs:
           VERSION="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' apps/desktop/nsh.json)"
           OUT="apps/desktop/.nsh/out"
           APP="$OUT/Lucky Dog.app"
-          DMG="$OUT/Lucky-Dog-${VERSION}.dmg"
+          # package-dmg.sh names it lucky-dog-<version>-mac-<arch>.dmg.
+          DMG="$OUT/lucky-dog-${VERSION}-mac-${ARCH}.dmg"
 
           mkdir -p dist
           cp "$DMG" "dist/lucky-dog-${VERSION}-mac-${ARCH}.dmg"
